@@ -1219,6 +1219,52 @@
     }
 
     
+    // CONVERSIONE COORDINATE WGS 84 -> UTM FUSO 32N (EPSG:32632)
+    function latLngToUtm32(lat, lng) {
+      const a = 6378137.0;
+      const f = 1 / 298.257223563;
+      const e2 = 2 * f - f * f;
+      const ep2 = e2 / (1 - e2);
+      const k0 = 0.9996;
+      const lon0 = 9 * Math.PI / 180; // Meridiano centrale Fuso 32: 9°E
+      const latRad = lat * Math.PI / 180;
+      const lonRad = lng * Math.PI / 180;
+
+      const sinLat = Math.sin(latRad);
+      const cosLat = Math.cos(latRad);
+      const tanLat = Math.tan(latRad);
+
+      const N = a / Math.sqrt(1 - e2 * sinLat * sinLat);
+      const T = tanLat * tanLat;
+      const C = ep2 * cosLat * cosLat;
+      const A = cosLat * (lonRad - lon0);
+
+      const M = a * (
+        (1 - e2 / 4 - 3 * e2 * e2 / 64 - 5 * Math.pow(e2, 3) / 256) * latRad
+        - (3 * e2 / 8 + 3 * e2 * e2 / 32 + 45 * Math.pow(e2, 3) / 1024) * Math.sin(2 * latRad)
+        + (15 * e2 * e2 / 256 + 45 * Math.pow(e2, 3) / 1024) * Math.sin(4 * latRad)
+        - (35 * Math.pow(e2, 3) / 3072) * Math.sin(6 * latRad)
+      );
+
+      const east = 500000.0 + k0 * N * (
+        A
+        + (1 - T + C) * Math.pow(A, 3) / 6
+        + (5 - 18 * T + T * T + 72 * C - 58 * ep2) * Math.pow(A, 5) / 120
+      );
+
+      let north = k0 * (
+        M
+        + N * tanLat * (
+          A * A / 2
+          + (5 - T + 9 * C + 4 * C * C) * Math.pow(A, 4) / 24
+          + (61 - 58 * T + T * T + 600 * C - 330 * ep2) * Math.pow(A, 6) / 720
+        )
+      );
+
+      if (lat < 0) north += 10000000.0;
+      return { east: Math.round(east), north: Math.round(north) };
+    }
+
     // DETERMINAZIONE COMUNE E LOCALITÀ NEL PUNTO CLICCATO (100% OFFLINE + ARRICCHIMENTO CTR SE ONLINE)
     function resolveComuneAndLocalita(latlng) {
       const pt = turf.point([latlng.lng, latlng.lat]);
@@ -1433,6 +1479,8 @@
         true
       );
 
+      const utm32 = latLngToUtm32(latlng.lat, latlng.lng);
+      const utmText = `UTM 32N: E ${utm32.east} m • N ${utm32.north} m`;
       const popupId = 'popup-loc-' + Date.now();
       const headerHtml = `
         <div style="background:#f1f5f9; border-radius:6px; padding:6px 8px; margin-bottom:8px; border-left:3px solid #0f172a;">
@@ -1440,10 +1488,10 @@
             <i class="fa-solid fa-landmark" style="color:#0f172a;"></i> Comune di <span style="color:#0f172a;">${placeInfo.comune}</span>
           </div>
           <div id="${popupId}" style="font-size:0.82rem; font-weight:700; color:#0284c7; margin-top:2px;">
-            ${placeInfo.localita ? '<i class="fa-solid fa-map-pin"></i> ' + placeInfo.localita : '<i class="fa-solid fa-location-dot"></i> ' + latlng.lat.toFixed(5) + ', ' + latlng.lng.toFixed(5)}
+            ${placeInfo.localita ? '<i class="fa-solid fa-map-pin"></i> ' + placeInfo.localita : '<i class="fa-solid fa-location-dot"></i> ' + utmText}
           </div>
-          <div style="font-size:0.68rem; color:#64748b; margin-top:2px;">
-            Coord: ${latlng.lat.toFixed(5)}, ${latlng.lng.toFixed(5)}
+          <div style="font-size:0.7rem; font-family:'JetBrains Mono',monospace; color:#334155; margin-top:3px;">
+            WGS84 / UTM 32N: <strong>E ${utm32.east}</strong> • <strong>N ${utm32.north}</strong>
           </div>
         </div>
       `;
