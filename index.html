@@ -499,6 +499,110 @@
     .btn-locate-fab:active {
       transform: scale(0.92);
     }
+    .btn-locate-fab.recording {
+      background: #ef4444;
+      color: #ffffff;
+      border-color: #fecaca;
+      animation: pulse-rec 1.4s infinite;
+    }
+    @keyframes pulse-rec {
+      0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
+      70% { box-shadow: 0 0 0 14px rgba(239, 68, 68, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+    }
+
+    /* POPUP MENU REPERTAZIONE SU PRESSIONE PROLUNGATA TASTO LOCALIZZAZIONE */
+    .repertazione-popup {
+      position: absolute;
+      bottom: 88px;
+      right: 16px;
+      z-index: 1100;
+      background: rgba(17, 23, 38, 0.98);
+      backdrop-filter: blur(10px);
+      border: 2px solid #38bdf8;
+      border-radius: 16px;
+      padding: 10px;
+      min-width: 230px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.75);
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .repertazione-popup.open {
+      display: flex;
+      animation: fadeUpMenu 0.16s ease-out;
+    }
+    @keyframes fadeUpMenu {
+      from { opacity: 0; transform: translateY(8px) scale(0.96); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .rep-menu-title {
+      font-size: 0.7rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: #94a3b8;
+      padding: 2px 6px;
+      border-bottom: 1px solid #1e293b;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .rep-btn {
+      width: 100%;
+      padding: 11px 12px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      font-family: 'Inter', sans-serif;
+      font-size: 0.88rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      cursor: pointer;
+      transition: transform 0.12s, opacity 0.15s;
+    }
+    .rep-btn:active:not(:disabled) {
+      transform: scale(0.96);
+    }
+    .rep-btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+    .rep-btn.start {
+      background: rgba(16, 185, 129, 0.18);
+      color: #34d399;
+      border-color: rgba(16, 185, 129, 0.45);
+    }
+    .rep-btn.stop {
+      background: rgba(239, 68, 68, 0.18);
+      color: #f87171;
+      border-color: rgba(239, 68, 68, 0.45);
+    }
+
+    /* BANNER STATO REPERTAZIONE ATTIVA SULLA MAPPA */
+    .repertazione-banner {
+      position: absolute;
+      top: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 1000;
+      background: rgba(15, 23, 42, 0.94);
+      border: 1.5px solid #ef4444;
+      color: #f8fafc;
+      padding: 7px 14px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      display: none;
+      align-items: center;
+      gap: 8px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.65);
+      white-space: nowrap;
+    }
+    .repertazione-banner.active {
+      display: flex;
+    }
   </style>
 </head>
 <body>
@@ -579,7 +683,30 @@
     <!-- MAPPA VIEW -->
     <div id="map-view">
       <div id="map"></div>
-      <button class="btn-locate-fab following" id="btn-center-gps" title="Centra e segui posizione GPS">
+
+      <!-- INDICATORE REPERTAZIONE GPS ATTIVA -->
+      <div class="repertazione-banner" id="repertazione-banner">
+        <span class="pulse-dot" style="color:#ef4444;"></span>
+        <span id="repertazione-banner-text">REPERTAZIONE: 0 pt • 0 m²</span>
+      </div>
+
+      <!-- POPUP AZIONI REPERTAZIONE (PRESSIONE PROLUNGATA SUL TASTO LOCALIZZAZIONE) -->
+      <div class="repertazione-popup" id="repertazione-popup">
+        <div class="rep-menu-title">
+          <span><i class="fa-solid fa-draw-polygon" style="color:#38bdf8;"></i> Repertazione Area</span>
+          <span style="font-size:0.62rem; color:#64748b;">UTM 32N</span>
+        </div>
+        <button class="rep-btn start" id="btn-start-repertazione">
+          <i class="fa-solid fa-circle-dot"></i>
+          <span>Inizia repertazione</span>
+        </button>
+        <button class="rep-btn stop" id="btn-stop-repertazione" disabled>
+          <i class="fa-solid fa-floppy-disk"></i>
+          <span>Termina repertazione</span>
+        </button>
+      </div>
+
+      <button class="btn-locate-fab following" id="btn-center-gps" title="Clic: centra GPS • Tieni premuto: Repertazione Area">
         <i class="fa-solid fa-location-crosshairs"></i>
       </button>
     </div>
@@ -687,6 +814,14 @@
     let terreniAlpiniLayer = null;
     let limitiComunaliLayer = null;
     let autoFollowGps = true;
+
+    // STATO REPERTAZIONE AREA GPS (WGS 84 / UTM 32N - EPSG:32632)
+    let isRepertazioneActive = false;
+    let repertazionePoints = []; // [{ lat, lng, east, north, alt, timestamp }]
+    let repertazioneStartTime = null;
+    let repertazioneLayerGroup = null;
+    let repertazionePolyline = null;
+    let repertazionePolygonPreview = null;
 
 
     // REGISTRAZIONE SERVICE WORKER PER FUNZIONAMENTO 100% OFFLINE
@@ -1142,14 +1277,74 @@
         setAutoFollow(false);
       });
 
-      // Pulsante in basso a destra per centrare sulla posizione attuale e riattivare il follow
+      // Layer grafico per la repertazione GPS in tempo reale
+      repertazioneLayerGroup = L.layerGroup().addTo(map);
+
+      // Pulsante in basso a destra:
+      // - Clic breve: centra e attiva follow GPS
+      // - Pressione prolungata (long-press): apre popup "Inizia repertazione" / "Termina repertazione"
       const btnCenter = document.getElementById('btn-center-gps');
+      const repPopup = document.getElementById('repertazione-popup');
+      let longPressTimer = null;
+      let longPressTriggered = false;
+
+      const openRepertazionePopup = () => {
+        longPressTriggered = true;
+        if (navigator.vibrate) {
+          try { navigator.vibrate(45); } catch (e) {}
+        }
+        document.getElementById('btn-start-repertazione').disabled = isRepertazioneActive;
+        document.getElementById('btn-stop-repertazione').disabled = !isRepertazioneActive;
+        repPopup.classList.add('open');
+      };
+
+      const startPress = (e) => {
+        longPressTriggered = false;
+        clearTimeout(longPressTimer);
+        longPressTimer = setTimeout(openRepertazionePopup, 550);
+      };
+
+      const cancelPress = () => {
+        clearTimeout(longPressTimer);
+      };
+
+      btnCenter.addEventListener('pointerdown', startPress);
+      btnCenter.addEventListener('pointerup', cancelPress);
+      btnCenter.addEventListener('pointerleave', cancelPress);
+      btnCenter.addEventListener('pointercancel', cancelPress);
+      btnCenter.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        openRepertazionePopup();
+      });
+
       btnCenter.addEventListener('click', (e) => {
         e.stopPropagation();
+        if (longPressTriggered) {
+          longPressTriggered = false;
+          return;
+        }
+        repPopup.classList.remove('open');
         setAutoFollow(true);
         if (currentPosition) {
           map.setView([currentPosition.lat, currentPosition.lng], Math.max(map.getZoom(), 15), { animate: true });
         }
+      });
+
+      // Chiudi popup repertazione se si tocca altrove sulla mappa
+      map.on('click', () => {
+        repPopup.classList.remove('open');
+      });
+
+      document.getElementById('btn-start-repertazione').addEventListener('click', (e) => {
+        e.stopPropagation();
+        repPopup.classList.remove('open');
+        startRepertazione();
+      });
+
+      document.getElementById('btn-stop-repertazione').addEventListener('click', (e) => {
+        e.stopPropagation();
+        repPopup.classList.remove('open');
+        stopRepertazioneAndExport();
       });
 
       renderVaspOnMap();
@@ -1606,6 +1801,10 @@
       if (autoFollowGps) {
         map.panTo([lat, lng], { animate: true });
       }
+
+      if (isRepertazioneActive) {
+        recordRepertazionePoint(lat, lng, currentPosition ? currentPosition.alt : null);
+      }
     }
 
     // MOTORE GEOGRAFICO (TURF.JS)
@@ -1730,6 +1929,477 @@
       });
     }
 
+
+
+    // =========================================================================
+    // REPERTAZIONE AREA GPS & ESPORTAZIONE SHAPEFILE (WGS 84 / UTM 32N - 32632)
+    // =========================================================================
+    function startRepertazione() {
+      if (isRepertazioneActive) return;
+      isRepertazioneActive = true;
+      repertazionePoints = [];
+      repertazioneStartTime = new Date();
+
+      if (repertazioneLayerGroup) {
+        repertazioneLayerGroup.clearLayers();
+      }
+      repertazionePolyline = null;
+      repertazionePolygonPreview = null;
+
+      const btnCenter = document.getElementById('btn-center-gps');
+      if (btnCenter) btnCenter.classList.add('recording');
+      setAutoFollow(true);
+
+      const banner = document.getElementById('repertazione-banner');
+      if (banner) {
+        banner.classList.add('active');
+        document.getElementById('repertazione-banner-text').innerText = 'REPERTAZIONE ATTIVA • Attesa punto GPS...';
+      }
+
+      if (audioAlerts) {
+        speakText("Repertazione area avviata");
+      }
+
+      // Se abbiamo già una posizione GPS valida, registra immediatamente il primo vertice
+      if (currentPosition && typeof currentPosition.lat === 'number') {
+        recordRepertazionePoint(currentPosition.lat, currentPosition.lng, currentPosition.alt, true);
+      }
+    }
+
+    function recordRepertazionePoint(lat, lng, alt, forceFirst = false) {
+      if (!isRepertazioneActive) return;
+
+      // Filtra micro-spostamenti inferiori a 1.5 metri per evitare vertici duplicati da fermo
+      if (!forceFirst && repertazionePoints.length > 0) {
+        const last = repertazionePoints[repertazionePoints.length - 1];
+        const distM = turf.distance(turf.point([last.lng, last.lat]), turf.point([lng, lat]), { units: 'meters' });
+        if (distM < 1.5) return;
+      }
+
+      const utm = latLngToUtm32(lat, lng);
+      repertazionePoints.push({
+        lat,
+        lng,
+        east: utm.east,
+        north: utm.north,
+        alt: (alt !== null && alt !== '--' && !isNaN(Number(alt))) ? Number(alt) : 0,
+        timestamp: new Date().toISOString()
+      });
+
+      updateRepertazioneGraphics();
+    }
+
+    function updateRepertazioneGraphics() {
+      if (!map || !repertazioneLayerGroup) return;
+      const latlngs = repertazionePoints.map(p => [p.lat, p.lng]);
+
+      if (!repertazionePolyline) {
+        repertazionePolyline = L.polyline(latlngs, {
+          color: '#ef4444',
+          weight: 4,
+          dashArray: '6, 4'
+        }).addTo(repertazioneLayerGroup);
+      } else {
+        repertazionePolyline.setLatLngs(latlngs);
+      }
+
+      // Aggiungi pallino vertice
+      const lastPt = repertazionePoints[repertazionePoints.length - 1];
+      L.circleMarker([lastPt.lat, lastPt.lng], {
+        radius: 4,
+        color: '#ffffff',
+        weight: 1.5,
+        fillColor: '#ef4444',
+        fillOpacity: 1
+      }).addTo(repertazioneLayerGroup);
+
+      let areaSqM = 0;
+      if (repertazionePoints.length >= 3) {
+        const closedLatLngs = [...latlngs, latlngs[0]];
+        if (!repertazionePolygonPreview) {
+          repertazionePolygonPreview = L.polygon(closedLatLngs, {
+            color: '#f59e0b',
+            weight: 2,
+            fillColor: '#ef4444',
+            fillOpacity: 0.22
+          }).addTo(repertazioneLayerGroup);
+        } else {
+          repertazionePolygonPreview.setLatLngs(closedLatLngs);
+        }
+
+        // Calcolo area planimetrica esatta in m² direttamente sulle coordinate UTM 32N
+        areaSqM = computeUtmPolygonArea(repertazionePoints);
+      }
+
+      const bannerText = document.getElementById('repertazione-banner-text');
+      if (bannerText) {
+        bannerText.innerText = `REPERTAZIONE: ${repertazionePoints.length} pt • ${Math.round(areaSqM)} m²`;
+      }
+    }
+
+    function computeUtmPolygonArea(pts) {
+      if (pts.length < 3) return 0;
+      let sum = 0;
+      for (let i = 0; i < pts.length; i++) {
+        const j = (i + 1) % pts.length;
+        sum += pts[i].east * pts[j].north - pts[j].east * pts[i].north;
+      }
+      return Math.abs(sum) / 2.0;
+    }
+
+    function computeUtmPolygonPerimeter(pts) {
+      if (pts.length < 2) return 0;
+      let perim = 0;
+      for (let i = 0; i < pts.length; i++) {
+        const j = (i + 1) % pts.length;
+        const dx = pts[j].east - pts[i].east;
+        const dy = pts[j].north - pts[i].north;
+        perim += Math.hypot(dx, dy);
+      }
+      return perim;
+    }
+
+    function stopRepertazioneAndExport() {
+      if (!isRepertazioneActive) return;
+
+      // Cattura eventuale posizione corrente finale se diversa dall'ultimo vertice
+      if (currentPosition && typeof currentPosition.lat === 'number') {
+        recordRepertazionePoint(currentPosition.lat, currentPosition.lng, currentPosition.alt, false);
+      }
+
+      isRepertazioneActive = false;
+      const btnCenter = document.getElementById('btn-center-gps');
+      if (btnCenter) btnCenter.classList.remove('recording');
+      const banner = document.getElementById('repertazione-banner');
+      if (banner) banner.classList.remove('active');
+
+      if (repertazionePoints.length < 3) {
+        alert(`Repertazione terminata: servono almeno 3 punti GPS distinti per chiudere un'area poligonale (rilevati: ${repertazionePoints.length}).`);
+        return;
+      }
+
+      // Chiude l'anello poligonale (primo vertice = ultimo vertice) in senso orario (standard ESRI Polygon)
+      let ringUtm = repertazionePoints.map(p => [p.east, p.north]);
+      // Verifica orientamento: per ESRI Shapefile l'anello esterno deve essere in senso orario (signed area < 0)
+      let signedArea2 = 0;
+      for (let i = 0; i < ringUtm.length; i++) {
+        const j = (i + 1) % ringUtm.length;
+        signedArea2 += (ringUtm[j][0] - ringUtm[i][0]) * (ringUtm[j][1] + ringUtm[i][1]);
+      }
+      if (signedArea2 < 0) {
+        ringUtm.reverse();
+      }
+      // Chiusura esplicita del poligono
+      ringUtm.push([ringUtm[0][0], ringUtm[0][1]]);
+
+      // Disegna poligono definitivo chiuso sulla mappa
+      if (repertazioneLayerGroup) {
+        repertazioneLayerGroup.clearLayers();
+        const closedLatLngs = repertazionePoints.map(p => [p.lat, p.lng]);
+        closedLatLngs.push(closedLatLngs[0]);
+        const finalPoly = L.polygon(closedLatLngs, {
+          color: '#10b981',
+          weight: 3,
+          fillColor: '#10b981',
+          fillOpacity: 0.28
+        }).addTo(repertazioneLayerGroup);
+
+        const areaMq = Math.round(computeUtmPolygonArea(repertazionePoints));
+        const perimM = Math.round(computeUtmPolygonPerimeter(repertazionePoints));
+        const firstPt = repertazionePoints[0];
+        const placeInfo = resolveComuneAndLocalita({ lat: firstPt.lat, lng: firstPt.lng });
+
+        finalPoly.bindPopup(`
+          <div style="font-family:'Inter',sans-serif; color:#0f172a;">
+            <span style="display:inline-block; background:#dcfce7; color:#15803d; font-size:0.68rem; font-weight:800; padding:2px 6px; border-radius:4px;">AREA REPERTATA (EPSG:32632)</span><br>
+            <strong style="font-size:0.9rem; display:block; margin-top:4px;">Comune: ${placeInfo.comune}</strong>
+            <span style="font-size:0.8rem; color:#334155; display:block;">Superficie: <strong>${areaMq} m²</strong> (${(areaMq / 10000).toFixed(4)} ha)</span>
+            <span style="font-size:0.8rem; color:#334155; display:block;">Perimetro: <strong>${perimM} m</strong> • Vertici: ${repertazionePoints.length}</span>
+          </div>
+        `).openPopup();
+      }
+
+      // Prepara metadati e genera archivio ZIP Shapefile (.shp, .shx, .dbf, .prj)
+      const now = new Date();
+      const pad2 = n => String(n).padStart(2, '0');
+      const stamp = `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}_${pad2(now.getHours())}${pad2(now.getMinutes())}${pad2(now.getSeconds())}`;
+      const baseName = `repertazione_utm32_${stamp}`;
+
+      const firstPt = repertazionePoints[0];
+      const placeInfo = resolveComuneAndLocalita({ lat: firstPt.lat, lng: firstPt.lng });
+      const areaMq = Math.round(computeUtmPolygonArea(repertazionePoints) * 100) / 100;
+      const perimM = Math.round(computeUtmPolygonPerimeter(repertazionePoints) * 100) / 100;
+
+      const shpZipBlob = buildEsriPolygonShapefileZip(baseName, ringUtm, {
+        ID: 1,
+        DATA: `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`,
+        ORA_INIZIO: repertazioneStartTime ? `${pad2(repertazioneStartTime.getHours())}:${pad2(repertazioneStartTime.getMinutes())}:${pad2(repertazioneStartTime.getSeconds())}` : '',
+        ORA_FINE: `${pad2(now.getHours())}:${pad2(now.getMinutes())}:${pad2(now.getSeconds())}`,
+        COMUNE: placeInfo.comune.substring(0, 40),
+        LOCALITA: (placeInfo.localita || '').replace(/^Loc\.\s*/i, '').substring(0, 40),
+        AREA_MQ: areaMq,
+        PERIM_M: perimM,
+        VERTICI: repertazionePoints.length,
+        CRS: 'EPSG:32632'
+      });
+
+      downloadBlobToDevice(shpZipBlob, `${baseName}.zip`);
+
+      if (audioAlerts) {
+        speakText(`Repertazione completata. Area di ${Math.round(areaMq)} metri quadrati salvata in shapefile.`);
+      }
+    }
+
+    function downloadBlobToDevice(blob, filename) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      }, 2000);
+    }
+
+    // GENERATORE BINARIO PURO ESRI SHAPEFILE (.SHP + .SHX + .DBF + .PRJ) IN ARCHIVIO .ZIP
+    function buildEsriPolygonShapefileZip(layerName, ringCoordsUtm, attrs) {
+      // 1. Calcolo Bounding Box
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const [x, y] of ringCoordsUtm) {
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      }
+
+      const numParts = 1;
+      const numPoints = ringCoordsUtm.length;
+      // Record content length in 16-bit words:
+      // ShapeType(4) + Box(32) + NumParts(4) + NumPoints(4) + Parts(4*1) + Points(16*numPoints)
+      const contentBytes = 44 + 4 * numParts + 16 * numPoints;
+      const contentWords = contentBytes / 2;
+      const shpTotalBytes = 100 + 8 + contentBytes;
+
+      // 2. Costruzione .SHP
+      const shpBuf = new ArrayBuffer(shpTotalBytes);
+      const shpView = new DataView(shpBuf);
+      // File Header (100 bytes)
+      shpView.setInt32(0, 9994, false); // Big-endian File Code
+      shpView.setInt32(24, shpTotalBytes / 2, false); // File length in 16-bit words (Big-endian)
+      shpView.setInt32(28, 1000, true); // Version (Little-endian)
+      shpView.setInt32(32, 5, true); // Shape Type = 5 (Polygon)
+      shpView.setFloat64(36, minX, true);
+      shpView.setFloat64(44, minY, true);
+      shpView.setFloat64(52, maxX, true);
+      shpView.setFloat64(60, maxY, true);
+      // Z & M bounds = 0.0 (bytes 68..99 already zeroed)
+
+      // Record 1 Header (8 bytes at offset 100)
+      shpView.setInt32(100, 1, false); // Record Number = 1 (Big-endian)
+      shpView.setInt32(104, contentWords, false); // Content Length in 16-bit words (Big-endian)
+
+      // Record 1 Content (at offset 108)
+      shpView.setInt32(108, 5, true); // Shape Type = 5 (Polygon)
+      shpView.setFloat64(112, minX, true);
+      shpView.setFloat64(120, minY, true);
+      shpView.setFloat64(128, maxX, true);
+      shpView.setFloat64(136, maxY, true);
+      shpView.setInt32(144, numParts, true);
+      shpView.setInt32(148, numPoints, true);
+      shpView.setInt32(152, 0, true); // Part 0 starts at index 0
+
+      let ptOffset = 156;
+      for (const [x, y] of ringCoordsUtm) {
+        shpView.setFloat64(ptOffset, x, true);
+        shpView.setFloat64(ptOffset + 8, y, true);
+        ptOffset += 16;
+      }
+
+      // 3. Costruzione .SHX (100 bytes header + 8 bytes index record)
+      const shxTotalBytes = 108;
+      const shxBuf = new ArrayBuffer(shxTotalBytes);
+      const shxView = new DataView(shxBuf);
+      shxView.setInt32(0, 9994, false);
+      shxView.setInt32(24, shxTotalBytes / 2, false);
+      shxView.setInt32(28, 1000, true);
+      shxView.setInt32(32, 5, true);
+      shxView.setFloat64(36, minX, true);
+      shxView.setFloat64(44, minY, true);
+      shxView.setFloat64(52, maxX, true);
+      shxView.setFloat64(60, maxY, true);
+      shxView.setInt32(100, 50, false); // Offset in 16-bit words (100 bytes / 2 = 50)
+      shxView.setInt32(104, contentWords, false);
+
+      // 4. Costruzione .DBF (dBASE III)
+      const fields = [
+        { name: 'ID', type: 'N', len: 8, dec: 0 },
+        { name: 'DATA', type: 'C', len: 12, dec: 0 },
+        { name: 'ORA_INIZIO', type: 'C', len: 10, dec: 0 },
+        { name: 'ORA_FINE', type: 'C', len: 10, dec: 0 },
+        { name: 'COMUNE', type: 'C', len: 40, dec: 0 },
+        { name: 'LOCALITA', type: 'C', len: 40, dec: 0 },
+        { name: 'AREA_MQ', type: 'N', len: 14, dec: 2 },
+        { name: 'PERIM_M', type: 'N', len: 12, dec: 2 },
+        { name: 'VERTICI', type: 'N', len: 8, dec: 0 },
+        { name: 'CRS', type: 'C', len: 14, dec: 0 }
+      ];
+      const headerSize = 32 + fields.length * 32 + 1;
+      const recordSize = 1 + fields.reduce((acc, f) => acc + f.len, 0);
+      const dbfTotalBytes = headerSize + recordSize + 1; // +1 EOF marker (0x1A)
+      const dbfBytes = new Uint8Array(dbfTotalBytes);
+      const dbfView = new DataView(dbfBytes.buffer);
+
+      const now = new Date();
+      dbfBytes[0] = 0x03; // dBASE III without memo
+      dbfBytes[1] = now.getFullYear() - 1900;
+      dbfBytes[2] = now.getMonth() + 1;
+      dbfBytes[3] = now.getDate();
+      dbfView.setUint32(4, 1, true); // 1 record
+      dbfView.setUint16(8, headerSize, true);
+      dbfView.setUint16(10, recordSize, true);
+      dbfBytes[29] = 0x57; // ANSI / Windows-1252 codepage
+
+      const encoder = new TextEncoder();
+      fields.forEach((f, idx) => {
+        const off = 32 + idx * 32;
+        const nameBytes = encoder.encode(f.name);
+        for (let i = 0; i < Math.min(10, nameBytes.length); i++) {
+          dbfBytes[off + i] = nameBytes[i];
+        }
+        dbfBytes[off + 11] = f.type.charCodeAt(0);
+        dbfBytes[off + 16] = f.len;
+        dbfBytes[off + 17] = f.dec;
+      });
+      dbfBytes[headerSize - 1] = 0x0D; // Header terminator
+
+      // Record 1 data
+      let recOff = headerSize;
+      dbfBytes[recOff] = 0x20; // Valid record flag
+      recOff += 1;
+      for (const f of fields) {
+        let rawVal = attrs[f.name] !== undefined && attrs[f.name] !== null ? String(attrs[f.name]) : '';
+        // Normalizza eventuali caratteri accentati per compatibilità dBASE
+        rawVal = rawVal.normalize('NFD').replace(/[̀-ͯ]/g, '');
+        let formatted = '';
+        if (f.type === 'N') {
+          const num = Number(rawVal) || 0;
+          formatted = (f.dec > 0 ? num.toFixed(f.dec) : String(Math.round(num))).padStart(f.len, ' ');
+        } else {
+          formatted = rawVal.substring(0, f.len).padEnd(f.len, ' ');
+        }
+        const valBytes = encoder.encode(formatted);
+        for (let i = 0; i < f.len; i++) {
+          dbfBytes[recOff + i] = i < valBytes.length ? valBytes[i] : 0x20;
+        }
+        recOff += f.len;
+      }
+      dbfBytes[dbfTotalBytes - 1] = 0x1A; // EOF
+
+      // 5. File .PRJ ufficiale ESRI WKT per WGS 84 / UTM Zone 32N (EPSG:32632)
+      const prjText = 'PROJCS["WGS_1984_UTM_Zone_32N",GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["False_Easting",500000.0],PARAMETER["False_Northing",0.0],PARAMETER["Central_Meridian",9.0],PARAMETER["Scale_Factor",0.9996],PARAMETER["Latitude_Of_Origin",0.0],UNIT["Meter",1.0]]';
+      const cpgText = 'UTF-8';
+
+      return createZipArchive([
+        { name: `${layerName}.shp`, data: new Uint8Array(shpBuf) },
+        { name: `${layerName}.shx`, data: new Uint8Array(shxBuf) },
+        { name: `${layerName}.dbf`, data: dbfBytes },
+        { name: `${layerName}.prj`, data: encoder.encode(prjText) },
+        { name: `${layerName}.cpg`, data: encoder.encode(cpgText) }
+      ]);
+    }
+
+    // IMPACCHETTATORE ZIP SENZA DIPENDENZE ESTERNE (STORE / CRC32)
+    function createZipArchive(files) {
+      const crcTable = new Uint32Array(256);
+      for (let i = 0; i < 256; i++) {
+        let c = i;
+        for (let k = 0; k < 8; k++) {
+          c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+        }
+        crcTable[i] = c >>> 0;
+      }
+      const crc32 = (bytes) => {
+        let crc = 0xFFFFFFFF;
+        for (let i = 0; i < bytes.length; i++) {
+          crc = crcTable[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+        }
+        return (crc ^ 0xFFFFFFFF) >>> 0;
+      };
+
+      const encoder = new TextEncoder();
+      const localChunks = [];
+      const centralChunks = [];
+      let offset = 0;
+
+      for (const file of files) {
+        const nameBytes = encoder.encode(file.name);
+        const data = file.data;
+        const crc = crc32(data);
+
+        // Local file header (30 bytes + name)
+        const localHdr = new ArrayBuffer(30 + nameBytes.length);
+        const lv = new DataView(localHdr);
+        lv.setUint32(0, 0x04034b50, true);
+        lv.setUint16(4, 20, true);
+        lv.setUint16(6, 0, true);
+        lv.setUint16(8, 0, true); // Method 0: Store
+        lv.setUint16(10, 0, true);
+        lv.setUint16(12, 0, true);
+        lv.setUint32(14, crc, true);
+        lv.setUint32(18, data.length, true);
+        lv.setUint32(22, data.length, true);
+        lv.setUint16(26, nameBytes.length, true);
+        lv.setUint16(28, 0, true);
+        new Uint8Array(localHdr, 30).set(nameBytes);
+
+        localChunks.push(new Uint8Array(localHdr), data);
+
+        // Central directory header (46 bytes + name)
+        const cdHdr = new ArrayBuffer(46 + nameBytes.length);
+        const cv = new DataView(cdHdr);
+        cv.setUint32(0, 0x02014b50, true);
+        cv.setUint16(4, 20, true);
+        cv.setUint16(6, 20, true);
+        cv.setUint16(8, 0, true);
+        cv.setUint16(10, 0, true);
+        cv.setUint16(12, 0, true);
+        cv.setUint16(14, 0, true);
+        cv.setUint32(16, crc, true);
+        cv.setUint32(20, data.length, true);
+        cv.setUint32(24, data.length, true);
+        cv.setUint16(28, nameBytes.length, true);
+        cv.setUint16(30, 0, true);
+        cv.setUint16(32, 0, true);
+        cv.setUint16(34, 0, true);
+        cv.setUint16(36, 0, true);
+        cv.setUint32(38, 0, true);
+        cv.setUint32(42, offset, true);
+        new Uint8Array(cdHdr, 46).set(nameBytes);
+
+        centralChunks.push(new Uint8Array(cdHdr));
+        offset += localHdr.byteLength + data.length;
+      }
+
+      const cdStart = offset;
+      let cdSize = 0;
+      for (const c of centralChunks) cdSize += c.length;
+
+      const eocd = new ArrayBuffer(22);
+      const ev = new DataView(eocd);
+      ev.setUint32(0, 0x06054b50, true);
+      ev.setUint16(4, 0, true);
+      ev.setUint16(6, 0, true);
+      ev.setUint16(8, files.length, true);
+      ev.setUint16(10, files.length, true);
+      ev.setUint32(12, cdSize, true);
+      ev.setUint32(16, cdStart, true);
+      ev.setUint16(20, 0, true);
+
+      return new Blob([...localChunks, ...centralChunks, new Uint8Array(eocd)], { type: 'application/zip' });
+    }
 
   </script>
 </body>
