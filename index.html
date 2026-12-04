@@ -822,6 +822,10 @@
     let repertazioneLayerGroup = null;
     let repertazionePolyline = null;
     let repertazionePolygonPreview = null;
+    let lastExportedShpBlob = null;
+    let lastExportedShpFilename = null;
+    let lastExportedRingUtm = null;
+    let lastExportedAttrs = null;
 
 
     // REGISTRAZIONE SERVICE WORKER PER FUNZIONAMENTO 100% OFFLINE
@@ -2092,7 +2096,40 @@
       // Chiusura esplicita del poligono
       ringUtm.push([ringUtm[0][0], ringUtm[0][1]]);
 
-      // Disegna poligono definitivo chiuso sulla mappa
+      // Prepara metadati e genera archivio ZIP Shapefile (.shp, .shx, .dbf, .prj)
+      const now = new Date();
+      const pad2 = n => String(n).padStart(2, '0');
+      const stamp = `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}_${pad2(now.getHours())}${pad2(now.getMinutes())}${pad2(now.getSeconds())}`;
+      const baseName = `repertazione_utm32_${stamp}`;
+      const zipFilename = `${baseName}.zip`;
+
+      const firstPt = repertazionePoints[0];
+      const placeInfo = resolveComuneAndLocalita({ lat: firstPt.lat, lng: firstPt.lng });
+      const areaMqExact = Math.round(computeUtmPolygonArea(repertazionePoints) * 100) / 100;
+      const perimMExact = Math.round(computeUtmPolygonPerimeter(repertazionePoints) * 100) / 100;
+
+      const shpAttrs = {
+        ID: 1,
+        DATA: `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`,
+        ORA_INIZIO: repertazioneStartTime ? `${pad2(repertazioneStartTime.getHours())}:${pad2(repertazioneStartTime.getMinutes())}:${pad2(repertazioneStartTime.getSeconds())}` : '',
+        ORA_FINE: `${pad2(now.getHours())}:${pad2(now.getMinutes())}:${pad2(now.getSeconds())}`,
+        COMUNE: placeInfo.comune.substring(0, 40),
+        LOCALITA: (placeInfo.localita || '').replace(/^Loc\.\s*/i, '').substring(0, 40),
+        AREA_MQ: areaMqExact,
+        PERIM_M: perimMExact,
+        VERTICI: repertazionePoints.length,
+        CRS: 'EPSG:32632'
+      };
+
+      const shpZipBlob = buildEsriPolygonShapefileZip(baseName, ringUtm, shpAttrs);
+      lastExportedShpBlob = shpZipBlob;
+      lastExportedShpFilename = zipFilename;
+      lastExportedRingUtm = ringUtm;
+      lastExportedAttrs = shpAttrs;
+
+      downloadBlobToDevice(shpZipBlob, zipFilename);
+
+      // Disegna poligono definitivo chiuso sulla mappa con popup completo
       if (repertazioneLayerGroup) {
         repertazioneLayerGroup.clearLayers();
         const closedLatLngs = repertazionePoints.map(p => [p.lat, p.lng]);
@@ -2104,49 +2141,124 @@
           fillOpacity: 0.28
         }).addTo(repertazioneLayerGroup);
 
-        const areaMq = Math.round(computeUtmPolygonArea(repertazionePoints));
-        const perimM = Math.round(computeUtmPolygonPerimeter(repertazionePoints));
-        const firstPt = repertazionePoints[0];
-        const placeInfo = resolveComuneAndLocalita({ lat: firstPt.lat, lng: firstPt.lng });
+        const areaMq = Math.round(areaMqExact);
+        const perimM = Math.round(perimMExact);
 
-        finalPoly.bindPopup(`
-          <div style="font-family:'Inter',sans-serif; color:#0f172a;">
-            <span style="display:inline-block; background:#dcfce7; color:#15803d; font-size:0.68rem; font-weight:800; padding:2px 6px; border-radius:4px;">AREA REPERTATA (EPSG:32632)</span><br>
-            <strong style="font-size:0.9rem; display:block; margin-top:4px;">Comune: ${placeInfo.comune}</strong>
-            <span style="font-size:0.8rem; color:#334155; display:block;">Superficie: <strong>${areaMq} m²</strong> (${(areaMq / 10000).toFixed(4)} ha)</span>
-            <span style="font-size:0.8rem; color:#334155; display:block;">Perimetro: <strong>${perimM} m</strong> • Vertici: ${repertazionePoints.length}</span>
+        const popupContainer = document.createElement('div');
+        popupContainer.style.cssText = "font-family:'Inter',sans-serif; color:#0f172a; min-width:225px;";
+        popupContainer.innerHTML = `
+          <span style="display:inline-block; background:#dcfce7; color:#15803d; font-size:0.68rem; font-weight:800; padding:2px 6px; border-radius:4px;">AREA REPERTATA (EPSG:32632)</span><br>
+          <strong style="font-size:0.9rem; display:block; margin-top:4px;">Comune: ${placeInfo.comune}</strong>
+          <span style="font-size:0.8rem; color:#334155; display:block;">Superficie: <strong>${areaMq} m²</strong> (${(areaMq / 10000).toFixed(4)} ha)</span>
+          <span style="font-size:0.8rem; color:#334155; display:block;">Perimetro: <strong>${perimM} m</strong> • Vertici: ${repertazionePoints.length}</span>
+
+          <div class="rep-file-box" style="margin-top:8px; padding:7px 8px; background:#f1f5f9; border:1px solid #cbd5e1; border-radius:8px; font-size:0.73rem; color:#1e293b;">
+            <div style="font-weight:800; color:#0369a1; display:flex; align-items:center; gap:5px;">
+              <i class="fa-solid fa-folder-open"></i> Posizione salvataggio file:
+            </div>
+            <div style="margin-top:2px; word-break:break-all; font-family:'JetBrains Mono',monospace; font-size:0.68rem; color:#0f172a;">
+              Download/${zipFilename}
+            </div>
+            <div style="margin-top:2px; color:#64748b; font-size:0.67rem;">
+              Contiene: .shp, .shx, .dbf, .prj, .cpg
+            </div>
           </div>
-        `).openPopup();
+
+          <div style="display:flex; flex-direction:column; gap:6px; margin-top:9px;">
+            <button type="button" class="btn-export-repertazione" style="width:100%; padding:7px 10px; border:none; border-radius:8px; background:#0284c7; color:#ffffff; font-family:'Inter',sans-serif; font-size:0.78rem; font-weight:700; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:6px;">
+              <i class="fa-solid fa-file-export"></i> Esporta Shapefile (.zip)
+            </button>
+            <button type="button" class="btn-locate-file-repertazione" style="width:100%; padding:7px 10px; border:1px solid #0284c7; border-radius:8px; background:#e0f2fe; color:#0369a1; font-family:'Inter',sans-serif; font-size:0.78rem; font-weight:700; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:6px;">
+              <i class="fa-solid fa-folder-tree"></i> Mostra percorso / Condividi file
+            </button>
+            <button type="button" class="btn-delete-repertazione" style="width:100%; padding:7px 10px; border:none; border-radius:8px; background:#ef4444; color:#ffffff; font-family:'Inter',sans-serif; font-size:0.78rem; font-weight:700; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:6px;">
+              <i class="fa-solid fa-trash-can"></i> Elimina area dalla mappa
+            </button>
+          </div>
+        `;
+
+        const exportBtn = popupContainer.querySelector('.btn-export-repertazione');
+        exportBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          reExportRepertazioneShapefile();
+        });
+
+        const locateBtn = popupContainer.querySelector('.btn-locate-file-repertazione');
+        locateBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          showOrShareExportedFile();
+        });
+
+        const deleteBtn = popupContainer.querySelector('.btn-delete-repertazione');
+        deleteBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          deleteRepertazioneArea();
+        });
+
+        finalPoly.bindPopup(popupContainer).openPopup();
       }
-
-      // Prepara metadati e genera archivio ZIP Shapefile (.shp, .shx, .dbf, .prj)
-      const now = new Date();
-      const pad2 = n => String(n).padStart(2, '0');
-      const stamp = `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}_${pad2(now.getHours())}${pad2(now.getMinutes())}${pad2(now.getSeconds())}`;
-      const baseName = `repertazione_utm32_${stamp}`;
-
-      const firstPt = repertazionePoints[0];
-      const placeInfo = resolveComuneAndLocalita({ lat: firstPt.lat, lng: firstPt.lng });
-      const areaMq = Math.round(computeUtmPolygonArea(repertazionePoints) * 100) / 100;
-      const perimM = Math.round(computeUtmPolygonPerimeter(repertazionePoints) * 100) / 100;
-
-      const shpZipBlob = buildEsriPolygonShapefileZip(baseName, ringUtm, {
-        ID: 1,
-        DATA: `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`,
-        ORA_INIZIO: repertazioneStartTime ? `${pad2(repertazioneStartTime.getHours())}:${pad2(repertazioneStartTime.getMinutes())}:${pad2(repertazioneStartTime.getSeconds())}` : '',
-        ORA_FINE: `${pad2(now.getHours())}:${pad2(now.getMinutes())}:${pad2(now.getSeconds())}`,
-        COMUNE: placeInfo.comune.substring(0, 40),
-        LOCALITA: (placeInfo.localita || '').replace(/^Loc\.\s*/i, '').substring(0, 40),
-        AREA_MQ: areaMq,
-        PERIM_M: perimM,
-        VERTICI: repertazionePoints.length,
-        CRS: 'EPSG:32632'
-      });
-
-      downloadBlobToDevice(shpZipBlob, `${baseName}.zip`);
 
       if (audioAlerts) {
         speakText(`Repertazione completata. Area di ${Math.round(areaMq)} metri quadrati salvata in shapefile.`);
+      }
+    }
+
+    function reExportRepertazioneShapefile() {
+      if (lastExportedShpBlob && lastExportedShpFilename) {
+        downloadBlobToDevice(lastExportedShpBlob, lastExportedShpFilename);
+      } else if (lastExportedRingUtm && lastExportedAttrs) {
+        const fname = lastExportedShpFilename || 'repertazione_utm32.zip';
+        const blob = buildEsriPolygonShapefileZip(fname.replace(/\.zip$/i, ''), lastExportedRingUtm, lastExportedAttrs);
+        lastExportedShpBlob = blob;
+        downloadBlobToDevice(blob, fname);
+      }
+    }
+
+    async function showOrShareExportedFile() {
+      const fname = lastExportedShpFilename || 'repertazione_utm32.zip';
+      // Su smartphone (Android / iOS) prova ad aprire il pannello nativo "Condividi / Salva in File"
+      // così l'utente può aprire direttamente il file o scegliere la cartella nel File Manager
+      if (lastExportedShpBlob && navigator.canShare && navigator.share) {
+        try {
+          const fileObj = new File([lastExportedShpBlob], fname, { type: 'application/zip' });
+          if (navigator.canShare({ files: [fileObj] })) {
+            await navigator.share({
+              title: 'Shapefile Repertazione Area (EPSG:32632)',
+              text: `Shapefile area repertata: ${fname}`,
+              files: [fileObj]
+            });
+            return;
+          }
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+        }
+      }
+
+      alert(
+        `PERCORSO FILE SHAPEFILE:\n\n` +
+        `Cartella: Download (Memoria interna / Download)\n` +
+        `Nome file: ${fname}\n\n` +
+        `Contenuto archivio ZIP (EPSG:32632 - WGS 84 / UTM 32N):\n` +
+        `• ${fname.replace(/\.zip$/i, '.shp')} (geometria poligono)\n` +
+        `• ${fname.replace(/\.zip$/i, '.shx')} (indice spaziale)\n` +
+        `• ${fname.replace(/\.zip$/i, '.dbf')} (tabella attributi)\n` +
+        `• ${fname.replace(/\.zip$/i, '.prj')} (sistema riferimento EPSG:32632)`
+      );
+    }
+
+    function deleteRepertazioneArea() {
+      if (repertazioneLayerGroup) {
+        repertazioneLayerGroup.clearLayers();
+      }
+      repertazionePoints = [];
+      repertazionePolyline = null;
+      repertazionePolygonPreview = null;
+      lastExportedShpBlob = null;
+      lastExportedShpFilename = null;
+      lastExportedRingUtm = null;
+      lastExportedAttrs = null;
+      if (map) {
+        map.closePopup();
       }
     }
 
