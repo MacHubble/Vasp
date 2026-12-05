@@ -696,6 +696,10 @@
           <span><i class="fa-solid fa-draw-polygon" style="color:#38bdf8;"></i> Repertazione Area</span>
           <span style="font-size:0.62rem; color:#64748b;">UTM 32N</span>
         </div>
+        <div style="display:flex; align-items:center; justify-content:space-between; background:#0f172a; border:1px solid #1e293b; border-radius:8px; padding:6px 10px; font-size:0.76rem;">
+          <span style="color:#94a3b8; font-weight:600;"><i class="fa-solid fa-satellite-dish" style="color:#38bdf8; margin-right:5px;"></i>Precisione GPS</span>
+          <span id="rep-popup-gps-accuracy" style="font-family:'JetBrains Mono',monospace; font-weight:700; color:#f59e0b;">±-- m</span>
+        </div>
         <button class="rep-btn start" id="btn-start-repertazione">
           <i class="fa-solid fa-circle-dot"></i>
           <span>Inizia repertazione</span>
@@ -1297,6 +1301,7 @@
         if (navigator.vibrate) {
           try { navigator.vibrate(45); } catch (e) {}
         }
+        updateRepertazionePopupAccuracy(currentPosition ? currentPosition.accuracy : null);
         document.getElementById('btn-start-repertazione').disabled = isRepertazioneActive;
         document.getElementById('btn-stop-repertazione').disabled = !isRepertazioneActive;
         repPopup.classList.add('open');
@@ -1811,11 +1816,31 @@
       }
     }
 
+    function updateRepertazionePopupAccuracy(accuracy) {
+      const repAccEl = document.getElementById('rep-popup-gps-accuracy');
+      if (!repAccEl) return;
+      if (typeof accuracy === 'number' && !isNaN(accuracy)) {
+        const accRounded = Math.round(accuracy);
+        repAccEl.innerText = '±' + accRounded + ' m';
+        if (accRounded <= 10) {
+          repAccEl.style.color = '#10b981'; // Ottima (verde)
+        } else if (accRounded <= 25) {
+          repAccEl.style.color = '#f59e0b'; // Discreta (arancione)
+        } else {
+          repAccEl.style.color = '#ef4444'; // Scarsa (rosso)
+        }
+      } else {
+        repAccEl.innerText = '±-- m';
+        repAccEl.style.color = '#f59e0b';
+      }
+    }
+
     // MOTORE GEOGRAFICO (TURF.JS)
     function processLocation(lat, lng, speed, alt, accuracy) {
       document.getElementById('speed-val').innerText = speed;
       document.getElementById('alt-val').innerText = alt;
       document.getElementById('gps-accuracy-text').innerText = '±' + accuracy + ' m';
+      updateRepertazionePopupAccuracy(accuracy);
 
       const userPoint = turf.point([lng, lat]);
       let closestRoad = null;
