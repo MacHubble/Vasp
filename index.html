@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>VASP Camonica Tracker</title>
+  <title>VASP TRACKER v26</title>
   <link rel="manifest" href="./manifest.json">
   <meta name="theme-color" content="#0a0d14">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -612,7 +612,7 @@
     <div class="brand">
       <i class="fa-solid fa-mountain-sun brand-icon"></i>
       <div>
-        <div class="brand-title">VASP TRACKER</div>
+        <div class="brand-title">VASP TRACKER <span style="font-size:0.78rem; color:var(--accent-blue); font-weight:700; margin-left:4px;">v26</span></div>
       </div>
       
     </div>
@@ -1289,19 +1289,11 @@
         }
       });
 
-      // Layer WMS Catasto Agenzia delle Entrate (Particelle, Fogli, Fabbricati, Vestizioni - spento all'avvio)
-      const catastoWmsLayer = L.tileLayer.wms('https://wms.cartografia.agenziaentrate.gov.it/inspire/wms/ows01.php', {
-        layers: 'CP.CadastralParcel,CP.CadastralZoning,fabbricati,vestizioni',
-        format: 'image/png',
-        transparent: true,
-        version: '1.1.1',
-        maxZoom: 20,
-        attribution: 'Catasto Agenzia delle Entrate'
-      });
-
       // Layer Vettoriale Offline Catastale 6 Comuni (44.834 particelle - rendering Canvas su viewport zoom >= 15)
+      // interactive: false evita il doppio popup in conflitto con inspectConstraintsAtPoint()
       catastoOfflineLayer = L.geoJSON(null, {
         renderer: catastoCanvasRenderer,
+        interactive: false,
         style: function() {
           return {
             color: '#d97706',
@@ -1310,10 +1302,6 @@
             fillColor: '#fbbf24',
             fillOpacity: 0.14
           };
-        },
-        onEachFeature: function(feature, layer) {
-          const props = feature.properties || {};
-          layer.bindPopup(buildCatastoPopupHtml(props));
         }
       });
 
@@ -1352,7 +1340,6 @@
         "Appostamenti fissi caccia (188)": capanniLayerGroup,
         "Limiti Comunali (Offline)": limitiComunaliLayer,
         "Catastale": catastoOfflineLayer,
-        "Catasto (Agenzia Entrate WMS)": catastoWmsLayer,
         "Vincolo Idrogeologico": vincoloIdroLayer,
         "Bosco": boscoLayer,
         "Aree Notevole Interesse Pubblico": areeNotevoleInteresseLayer,
@@ -1703,6 +1690,32 @@
         }
       }
 
+      // 0b. Particella Catastale (6 Comuni) nel punto cliccato (prioritaria se il layer Catastale è attivo o al clic)
+      if (CATASTO_OFFLINE_DATASET && CATASTO_OFFLINE_DATASET.parcels) {
+        const pLo = Math.round(latlng.lng * 100000);
+        const pLa = Math.round(latlng.lat * 100000);
+        const parcels = CATASTO_OFFLINE_DATASET.parcels;
+        for (let i = 0; i < parcels.length; i++) {
+          const p = parcels[i];
+          if (pLo < p[4] || pLo > p[6] || pLa < p[5] || pLa > p[7]) continue;
+          const feat = parcelToGeoJsonFeature(p);
+          try {
+            if (turf.booleanPointInPolygon(pt, feat)) {
+              const pr = feat.properties;
+              const sezTxt = pr.sezione ? ` • Sez. ${pr.sezione}` : '';
+              foundItems.push({
+                key: `CATASTO|${pr.comune_cod}|${pr.foglio}|${pr.numero}|${pr.sezione}`,
+                badgeLabel: 'PARTICELLA CATASTALE',
+                badgeBg: '#fef3c7',
+                badgeColor: '#92400e',
+                title: `Particella ${pr.numero || '-'} • Foglio ${pr.foglio || '-'}${sezTxt}`,
+                detail: `Comune: ${pr.comune || '-'} (${pr.comune_cod || '-'})`
+              });
+            }
+          } catch (err) {}
+        }
+      }
+
       // 1. Vincolo Idrogeologico
       checkDataset(
         VINCOLO_DATASET,
@@ -1808,32 +1821,6 @@
           return `Comune: ${p.NOME || '-'} • Data: ${fmt} • ID: ${p.ID_IDE || '-'}`;
         }
       );
-
-      // 9a-bis. Particella Catastale (Offline 6 Comuni) nel punto cliccato
-      if (CATASTO_OFFLINE_DATASET && CATASTO_OFFLINE_DATASET.parcels) {
-        const pLo = Math.round(latlng.lng * 100000);
-        const pLa = Math.round(latlng.lat * 100000);
-        const parcels = CATASTO_OFFLINE_DATASET.parcels;
-        for (let i = 0; i < parcels.length; i++) {
-          const p = parcels[i];
-          if (pLo < p[4] || pLo > p[6] || pLa < p[5] || pLa > p[7]) continue;
-          const feat = parcelToGeoJsonFeature(p);
-          try {
-            if (turf.booleanPointInPolygon(pt, feat)) {
-              const pr = feat.properties;
-              const sezTxt = pr.sezione ? ` • Sez. ${pr.sezione}` : '';
-              foundItems.push({
-                key: `CATASTO|${pr.comune_cod}|${pr.foglio}|${pr.numero}|${pr.sezione}`,
-                badgeLabel: 'PARTICELLA CATASTALE',
-                badgeBg: '#fef3c7',
-                badgeColor: '#92400e',
-                title: `Particella ${pr.numero || '-'} • Foglio ${pr.foglio || '-'}${sezTxt}`,
-                detail: `Comune: ${pr.comune || '-'} (${pr.comune_cod || '-'})`
-              });
-            }
-          } catch (err) {}
-        }
-      }
 
       // 9b. Limite Comunale (Offline) nel punto cliccato
       checkDataset(
